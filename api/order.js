@@ -45,20 +45,25 @@ module.exports = async (req, res) => {
     items.push(line);
   }
 
-  // Docs only allow TAKEAWAY or DELIVERY, so table orders go as TAKEAWAY with the table in notes.
+  // OrderRestro integration orders accept TAKEAWAY or DELIVERY;
+  // attach table number and guest note to items[0].kitchenNote.
   const table = b.table ? `Table ${String(b.table).slice(0, 10)}` : '';
-  const extra = b.notes ? String(b.notes) : '';
-  const notes = [table, extra].filter(Boolean).join(' | ').slice(0, 500);
+  const extra = b.notes ? String(b.notes).trim() : '';
+  const orderNote = [table, extra].filter(Boolean).join(' | ');
+  if (orderNote) {
+    items[0].kitchenNote = [orderNote, items[0].kitchenNote]
+      .filter(Boolean)
+      .join(' | ')
+      .slice(0, 200);
+  }
 
+  // Omit `delivery` for TAKEAWAY (sending `delivery: null` fails validation).
   const payload = {
     type: 'TAKEAWAY',
     customerName,
     customerPhone,
-    delivery: null,
     items,
   };
-  if (notes) payload.notes = notes;
-  if (b.customerEmail) payload.customerEmail = String(b.customerEmail).slice(0, 120);
 
   // Same key on retry = no duplicate order.
   const idemKey = ID_RE.test(String(b.idempotencyKey || '')) ? b.idempotencyKey : randomUUID();
@@ -84,10 +89,14 @@ module.exports = async (req, res) => {
 
     if (!r.ok) {
       console.error('OrderRestro error', r.status, text.slice(0, 1000));
+      const extraDetails = data && (data.issues || data.errors || data.details);
+      const detailText = extraDetails
+        ? `${data.message || data.error || 'Validation failed'}: ${JSON.stringify(extraDetails).slice(0, 300)}`
+        : (data && (data.message || data.error)) || text.slice(0, 300);
       return res.status(r.status >= 500 ? 502 : r.status).json({
         error: 'Order was not accepted',
         upstreamStatus: r.status,
-        details: data,
+        details: { ...(data && typeof data === 'object' ? data : {}), message: detailText },
       });
     }
     return res.status(200).json({ ok: true, idempotencyKey: idemKey, order: data });
