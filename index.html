@@ -403,4 +403,132 @@ $('acombo').onclick=function(){var n=$('cn').value.trim(),p=parseFloat($('cp').v
 loadSet();
 if(SHARED)$('aem').style.display='block';
 pull();document.addEventListener('visibilitychange',function(){if(!document.hidden)pull()});setInterval(pull,300000);
+</script><script>
+/* === ORDERRESTRO POS INTEGRATION (/api/menu & /api/order) === */
+(function(){
+ if(!$('cnm')){
+  var otRow=$('ot')&&$('ot').closest?$('ot').closest('.row2'):null;
+  if(otRow&&otRow.parentNode){
+   otRow.style.marginTop='';
+   var cr=document.createElement('div');
+   cr.className='row2';
+   cr.style.marginTop='12px';
+   cr.innerHTML='<label class="fld">Your name<input id="cnm" type="text" placeholder="Full name" autocomplete="name"/></label><label class="fld">Phone number<input id="cph" type="tel" placeholder="10-digit mobile" autocomplete="tel"/></label>';
+   otRow.parentNode.insertBefore(cr,otRow);
+  }
+ }
+ CATS['Evening Specials']={i:'',img:'https://images.unsplash.com/photo-1668236543090-82eba5ee5976?w=800&q=80',g:'linear-gradient(120deg,#2a2415,#00d4aa44)'};
+ CATS['Pakodas & Mutton']={i:'',img:'https://images.pexels.com/photos/9609846/pexels-photo-9609846.jpeg?auto=compress&cs=tinysrgb&w=1200',g:'linear-gradient(120deg,#2a2415,#8a4b2a88)'};
+
+ var OR_LOADED=false,OR_LIST=null,OR_MAP={},OR_IDEM='',OR_FP='';
+ var _origRender=render,_origUpd=upd,_origLines=lines;
+ render=function(){if(OR_LIST&&!EDIT&&M!==OR_LIST)M=OR_LIST;return _origRender.apply(this,arguments)};
+ upd=function(){if(OR_LIST&&!EDIT&&M!==OR_LIST)M=OR_LIST;return _origUpd.apply(this,arguments)};
+ lines=function(){if(OR_LIST&&!EDIT&&M!==OR_LIST)M=OR_LIST;return _origLines.apply(this,arguments)};
+ pull=function(){};
+ sendLabel=function(){$('send').textContent=LANG==='kn'?'ಆರ್ಡರ್ ಮಾಡಿ':'Place Order'};
+ sendLabel();
+ renderTab=function(){$('tab').innerHTML='';$('fin').style.display='none'};
+
+ function normName(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim()}
+ function mkIdem(){if(window.crypto&&crypto.randomUUID)return crypto.randomUUID();return 'or_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,12)}
+ function saveCust(){try{localStorage.setItem('lotus_cust',JSON.stringify({n:$('cnm').value.trim(),p:$('cph').value.trim()}))}catch(e){}}
+ try{var saved=JSON.parse(localStorage.getItem('lotus_cust')||'null');if(saved){if(saved.n)$('cnm').value=saved.n;if(saved.p)$('cph').value=saved.p}}catch(e){}
+
+ function pullOrderRestro(){
+  if(EDIT)return Promise.resolve(false);
+  return fetch('/api/menu',{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('menu '+r.status);return r.json()}).then(function(d){
+   if(EDIT||!d||!Array.isArray(d.categories)||!d.categories.length)return false;
+   var list=[],map={},now=Date.now();
+   d.categories.forEach(function(cat){
+    if(cat.isActive===false||cat.showOnWebsite===false)return;
+    (cat.items||[]).forEach(function(it){
+     var paused=it.pausedUntil&&new Date(it.pausedUntil).getTime()>now;
+     map[normName(it.name)]=it.id;
+     list.push({id:it.id,orId:it.id,cat:cat.name,n:it.name,p:parseFloat(it.price)||null,v:it.isVeg!==false?1:0,d:it.description||'',on:!paused});
+    });
+   });
+   if(!list.length)return false;
+   OR_MAP=map;OR_LIST=list;OR_LOADED=true;
+   var newCart={};
+   Object.keys(cart).forEach(function(oldId){
+    var q=cart[oldId];if(!q)return;
+    var oldItem=M.find(function(x){return String(x.id)===String(oldId)});
+    var nid=oldItem?(oldItem.orId||OR_MAP[normName(oldItem.n)]):oldId;
+    if(nid)newCart[nid]=(newCart[nid]||0)+q;
+   });
+   M=OR_LIST;cart=newCart;
+   try{localStorage.setItem('lotus_or_menu',JSON.stringify(M))}catch(e){}
+   render();upd();
+   return true;
+  }).catch(function(){return false});
+ }
+
+ function waFallback(c,nm,ph,ty,tb,note){
+  var linesTxt=c.l.map(function(r){return r.q+'x '+r.i.n+(r.i.p?' (₹'+r.i.p*r.q+')':'')}).join('\n');
+  var m='Hi Lotus Cafe! New '+ty+' order:\n\n'+linesTxt+'\n\nTotal: ₹'+c.tot+'\nName: '+nm+'\nPhone: '+ph+(tb?'\nTable: '+tb:'')+(note?'\nNote: '+note:'');
+  wa(m);
+ }
+ function showOrderErr(title,msg,c,nm,ph,ty,tb,note){
+  var b=$('dbody');b.innerHTML='';
+  b.appendChild(h('h3','',title));
+  b.appendChild(h('div','dd',msg));
+  var wb=h('button','btn b4 full','Send Order on WhatsApp Instead');
+  wb.onclick=function(){closeOv('dov');waFallback(c,nm,ph,ty,tb,note)};
+  b.appendChild(wb);
+  openOv('dov');
+ }
+
+ $('send').onclick=function(){
+  var c=lines();if(!c.cnt)return;
+  var nm=$('cnm').value.trim().slice(0,100),ph=$('cph').value.trim(),ty=$('ot').value,tb=ty==='Dine-in'?tnum():'',note=$('nt').value.trim().slice(0,300);
+  if(!nm){toast('Please enter your name');$('cnm').focus();return}
+  if(ph.length<6||ph.length>20){toast('Please enter a valid phone number');$('cph').focus();return}
+  if(ty==='Dine-in'&&!tb){toast('Please enter your table number (1-10)');$('tn').focus();return}
+  saveCust();
+  var btn=$('send');btn.disabled=true;btn.textContent='Placing order…';
+  var ensureMenu=OR_LOADED?Promise.resolve(true):pullOrderRestro();
+  ensureMenu.then(function(){
+   var c2=lines(),items=[],missing=[];
+   c2.l.forEach(function(r){
+    var mid=r.i.orId||(typeof r.i.id==='string'&&r.i.id.length>=8?r.i.id:OR_MAP[normName(r.i.n)]);
+    if(mid)items.push({menuItemId:mid,quantity:Math.min(50,Math.max(1,parseInt(r.q,10)||1))});
+    else missing.push(r.i.n);
+   });
+   if(!items.length||missing.length){
+    throw new Error('Could not sync these items with the kitchen POS: '+missing.join(', '));
+   }
+   var fp=JSON.stringify([nm,ph,tb,note,items]);
+   if(!OR_IDEM||OR_FP!==fp){OR_IDEM=mkIdem();OR_FP=fp;}
+   var body={customerName:nm,customerPhone:ph,items:items,idempotencyKey:OR_IDEM};
+   if(tb)body.table=tb;
+   var fullNote=[ty==='Takeaway'?'Takeaway':'',note].filter(Boolean).join(' | ');
+   if(fullNote)body.notes=fullNote;
+   return fetch('/api/order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(function(r){return r.json().catch(function(){return {}}).then(function(d){return{ok:r.ok,status:r.status,d:d}})});
+  }).then(function(res){
+   if(!res.ok||!res.d||!res.d.ok){
+    console.error('OrderRestro order failed:',res);
+    if(res.status>=400&&res.status<500){OR_IDEM='';OR_FP='';}
+    var detail=(res.d&&res.d.details&&(res.d.details.message||res.d.details.error))||'';
+    var errMsg=((res.d&&res.d.error)||'Order could not be sent to the kitchen.')+(detail?' ('+detail+')':'');
+    showOrderErr('Could Not Send Order',errMsg,lines(),nm,ph,ty,tb,note);
+    return;
+   }
+   var ord=res.d.order||{};
+   var ref=ord.orderNumber||ord.code||ord.tokenNumber||(ord.id?String(ord.id).slice(-6).toUpperCase():'');
+   OR_IDEM='';OR_FP='';cart={};upd();closeOv('cov');
+   msgSheet(ref?'Order #'+ref+' Confirmed':'Order Confirmed','Your order has been sent to the Lotus Cafe kitchen'+(tb?' for Table '+tb:'')+'. Thank you, '+nm+'!');
+  }).catch(function(e){
+   console.error('OrderRestro checkout error:',e);
+   showOrderErr('Connection Issue',e.message||'Cannot reach the restaurant system right now.',lines(),nm,ph,ty,tb,note);
+  }).then(function(){
+   btn.disabled=false;sendLabel();
+  });
+ };
+
+ pullOrderRestro();
+ document.addEventListener('visibilitychange',function(){if(!document.hidden)pullOrderRestro()});
+ setInterval(pullOrderRestro,120000);
+})();
 </script></body></html> 
